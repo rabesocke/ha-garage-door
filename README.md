@@ -7,6 +7,8 @@ shows up as `cover.garage_door` with a garage icon and open/close/stop buttons.
 The cover's states are translated by Home Assistant into the user's language automatically
 (e.g. German: *Geschlossen, Öffnet, Offen, Schließt*).
 
+[![Open your Home Assistant instance and show the blueprint import dialog with this blueprint pre-filled.](https://my.home-assistant.io/badges/blueprint_import.svg)](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https%3A%2F%2Fgithub.com%2Frabesocke%2Fha-garage-door%2Fblob%2Fmain%2Fblueprints%2Fautomation%2Frabesocke%2Fgarage_door_state.yaml)
+
 ## Hardware
 
 | Component | Model | Purpose |
@@ -61,7 +63,9 @@ packages/garage_door.yaml                                 # helper, pulse script
    Replace `switch.garage_door_opener` in the package with the MINI-ZBD's entity.
 2. **Add the blueprint**
    Copy `blueprints/automation/rabesocke/garage_door_state.yaml` to
-   `/config/blueprints/automation/rabesocke/`, or use *Import blueprint* with the GitHub URL.
+   `/config/blueprints/automation/rabesocke/`, or import it directly:
+
+   [![Open your Home Assistant instance and show the blueprint import dialog with this blueprint pre-filled.](https://my.home-assistant.io/badges/blueprint_import.svg)](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https%3A%2F%2Fgithub.com%2Frabesocke%2Fha-garage-door%2Fblob%2Fmain%2Fblueprints%2Fautomation%2Frabesocke%2Fgarage_door_state.yaml)
 3. Restart Home Assistant (or reload YAML).
 4. **Create an automation from the blueprint** and fill in the inputs:
 

@@ -1,0 +1,27 @@
+# JetBrains IDEs (IntelliJ IDEA, PyCharm, ...)
+.idea/
+*.iml
+*.iws
+out/
+
+# VS Code
+.vscode/
+
+# macOS
+.DS_Store
+.AppleDouble
+.LSOverride
+._*
+
+# Windows
+Thumbs.db
+Desktop.ini
+
+# Editor backups / swap files
+*~
+*.swp
+*.swo
+*.bak
+
+# Home Assistant secrets (never commit)
+secrets.yaml

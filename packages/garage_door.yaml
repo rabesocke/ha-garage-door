@@ -1,0 +1,53 @@
+# Home Assistant package: garage door
+#
+# Contains the state helper, the pulse script and the template cover.
+# Include it via configuration.yaml:
+#
+#   homeassistant:
+#     packages: !include_dir_named packages
+#
+# Adjust: switch.garage_door_opener -> switch entity of the SONOFF MINI-ZBD
+#
+# Use cover.garage_door in dashboards: Home Assistant translates its states
+# (open, opening, closed, closing) into the user's language automatically.
+# The input_select only stores the raw state for the blueprint.
+
+input_select:
+  garage_door_state:
+    name: Garage door state (raw)
+    icon: mdi:garage
+    options:
+      - closed
+      - opening
+      - open
+      - closing
+
+script:
+  garage_door_pulse:
+    alias: Garage door pulse
+    icon: mdi:gesture-tap-button
+    mode: single
+    sequence:
+      # MINI-ZBD with inching enabled (e.g. 1 s) switches off by itself.
+      - action: switch.turn_on
+        target:
+          entity_id: switch.garage_door_opener
+
+template:
+  - cover:
+      - name: Garage door
+        unique_id: garage_door_cover
+        device_class: garage
+        state: "{{ states('input_select.garage_door_state') }}"
+        open_cover:
+          - condition: template
+            value_template: "{{ states('input_select.garage_door_state') in ['closed', 'closing'] }}"
+          - action: script.garage_door_pulse
+        close_cover:
+          - condition: template
+            value_template: "{{ states('input_select.garage_door_state') in ['open', 'opening'] }}"
+          - action: script.garage_door_pulse
+        stop_cover:
+          - condition: template
+            value_template: "{{ states('input_select.garage_door_state') in ['opening', 'closing'] }}"
+          - action: script.garage_door_pulse

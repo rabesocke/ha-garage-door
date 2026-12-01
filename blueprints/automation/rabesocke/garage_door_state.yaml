@@ -1,0 +1,181 @@
+blueprint:
+  name: Garage door state (tilt/vibration sensor)
+  description: >
+    Derives the state of a garage door (closed / opening / open / closing) from an
+    axis sensor (e.g. ZG-103Z x/y/z or Aqara angle_z), a vibration sensor, an optional
+    tilt sensor and an optional opener switch. The state is written to an input_select
+    helper with the options closed, opening, open, closing.
+
+    Movement start (vibration, tilt or opener pulse): direction from the last state.
+    Axis value change: direction from the change.
+    Idle (axis value stable / vibration off / max. travel time): final state from the axis value.
+  domain: automation
+  author: rabesocke
+  homeassistant:
+    min_version: 2024.10.0
+  input:
+    state_helper:
+      name: State helper
+      description: input_select helper with the options closed, opening, open, closing
+      selector:
+        entity:
+          domain: input_select
+    axis_sensor:
+      name: Axis sensor
+      description: The axis that changes the most when the door opens (e.g. sensor.garage_door_y)
+      selector:
+        entity:
+          domain: sensor
+    vibration_sensor:
+      name: Vibration sensor
+      description: e.g. binary_sensor.garage_door_vibration
+      selector:
+        entity:
+          domain: binary_sensor
+    tilt_sensor:
+      name: Tilt sensor (optional)
+      description: e.g. binary_sensor.garage_door_tilt (ZG-103Z). Additionally signals movement start.
+      default: []
+      selector:
+        entity:
+          domain: binary_sensor
+    opener:
+      name: Opener switch (optional)
+      description: Switch/button of the door opener. A pulse sets opening/closing immediately.
+      default: []
+      selector:
+        entity:
+          domain:
+            - switch
+            - button
+            - input_button
+    value_closed:
+      name: Axis value when closed
+      default: 85
+      selector:
+        number:
+          min: -1100
+          max: 1100
+          step: 1
+          mode: box
+    value_open:
+      name: Axis value when open
+      default: 5
+      selector:
+        number:
+          min: -1100
+          max: 1100
+          step: 1
+          mode: box
+    min_change:
+      name: Minimum change
+      description: Smaller changes of the axis value are treated as noise.
+      default: 5
+      selector:
+        number:
+          min: 0
+          max: 200
+          step: 1
+          mode: box
+    idle_time:
+      name: Idle time
+      description: How long things must be quiet (axis value unchanged or no vibration) before open/closed is set.
+      default: 15
+      selector:
+        number:
+          min: 3
+          max: 120
+          unit_of_measurement: s
+    max_travel_time:
+      name: Maximum travel time
+      description: After this time at the latest, opening/closing is replaced by the final state.
+      default: 60
+      selector:
+        number:
+          min: 10
+          max: 300
+          unit_of_measurement: s
+
+mode: queued
+max: 10
+
+triggers:
+  - trigger: state
+    entity_id: !input vibration_sensor
+    to: "on"
+    id: movement
+  - trigger: state
+    entity_id: !input tilt_sensor
+    to: "on"
+    id: movement
+  - trigger: state
+    entity_id: !input opener
+    not_from: [unavailable, unknown]
+    not_to: [unavailable, unknown]
+    id: opener
+  - trigger: state
+    entity_id: !input axis_sensor
+    to: ~
+    id: axis
+  - trigger: state
+    entity_id: !input axis_sensor
+    to: ~
+    for:
+      seconds: !input idle_time
+    id: idle
+  - trigger: state
+    entity_id: !input vibration_sensor
+    to: "off"
+    for:
+      seconds: !input idle_time
+    id: idle
+  - trigger: state
+    entity_id: !input state_helper
+    to: [opening, closing]
+    for:
+      seconds: !input max_travel_time
+    id: idle
+  - trigger: homeassistant
+    event: start
+    id: idle
+
+variables:
+  helper: !input state_helper
+  axis_entity: !input axis_sensor
+  closed_value: !input value_closed
+  open_value: !input value_open
+  min_delta: !input min_change
+  value: "{{ states(axis_entity) | float(none) }}"
+  current: "{{ states(helper) }}"
+  final_state: >-
+    {%- if value is none -%}{{ current }}
+    {%- elif (value - open_value) | abs < (value - closed_value) | abs -%}open
+    {%- else -%}closed
+    {%- endif -%}
+  new_state: >-
+    {%- if trigger.id == 'idle' -%}
+      {{ final_state }}
+    {%- elif trigger.id == 'axis' -%}
+      {%- if value is not none and trigger.from_state is not none and trigger.from_state.state | is_number -%}
+        {%- set previous = trigger.from_state.state | float -%}
+        {%- if (value - previous) | abs < min_delta -%}{{ current }}
+        {%- elif (value - open_value) | abs < (previous - open_value) | abs -%}opening
+        {%- else -%}closing
+        {%- endif -%}
+      {%- else -%}{{ current }}
+      {%- endif -%}
+    {%- elif trigger.id == 'opener' and trigger.entity_id.startswith('switch.') and trigger.to_state.state != 'on' -%}
+      {{ current }}
+    {%- elif current == 'closed' -%}opening
+    {%- elif current == 'open' -%}closing
+    {%- else -%}{{ current }}
+    {%- endif -%}
+
+actions:
+  - condition: template
+    value_template: "{{ new_state in ['open', 'closed', 'opening', 'closing'] and new_state != current }}"
+  - action: input_select.select_option
+    target:
+      entity_id: "{{ helper }}"
+    data:
+      option: "{{ new_state }}"

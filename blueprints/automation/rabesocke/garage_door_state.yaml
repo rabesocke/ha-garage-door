@@ -6,9 +6,10 @@ blueprint:
     tilt sensor and an optional opener switch. The state is written to an input_select
     helper with the options closed, opening, open, closing.
 
-    Movement start (vibration, tilt or opener pulse): direction from the last state.
-    Axis value change: direction from the change.
-    Idle (axis value stable / vibration off / max. travel time): final state from the axis value.
+    Movement start: opener pulse, axis value change, or (optionally) vibration/tilt.
+    Direction from the axis change or, for pulses, from the last state.
+    Idle (axis, vibration and tilt all quiet for the idle time, or max. travel time
+    exceeded): final state from the axis value.
   domain: automation
   author: rabesocke
   homeassistant:
@@ -49,9 +50,18 @@ blueprint:
             - switch
             - button
             - input_button
+    confirm_with_axis:
+      name: Confirm movement with axis change
+      description: >
+        When the door is at rest (open/closed), vibration or tilt alone does not start
+        opening/closing; an axis value change (or an opener pulse) is required.
+        Prevents false movements caused by wind or the door settling.
+      default: true
+      selector:
+        boolean: {}
     value_closed:
       name: Axis value when closed
-      default: 85
+      description: Value of the axis sensor in Home Assistant while the door is closed (see calibration).
       selector:
         number:
           min: -1100
@@ -60,7 +70,7 @@ blueprint:
           mode: box
     value_open:
       name: Axis value when open
-      default: 5
+      description: Value of the axis sensor in Home Assistant while the door is fully open.
       selector:
         number:
           min: -1100
@@ -69,8 +79,10 @@ blueprint:
           mode: box
     min_change:
       name: Minimum change
-      description: Smaller changes of the axis value are treated as noise.
-      default: 5
+      description: >
+        Smaller changes of the axis value are treated as noise. Rule of thumb: 2–3× the
+        noise at rest, at most ¼ of the range between closed and open.
+      default: 10
       selector:
         number:
           min: 0
@@ -79,12 +91,16 @@ blueprint:
           mode: box
     idle_time:
       name: Idle time
-      description: How long things must be quiet (axis value unchanged or no vibration) before open/closed is set.
-      default: 15
+      description: >
+        How long the axis value, vibration and tilt must all be unchanged before
+        open/closed is set. Must be longer than the sensor's reporting gaps during
+        travel (ZG-103Z: at least 10 s).
+      default: 10
       selector:
         number:
-          min: 3
-          max: 120
+          min: 5
+          max: 60
+          step: 1
           unit_of_measurement: s
     max_travel_time:
       name: Maximum travel time
@@ -92,8 +108,9 @@ blueprint:
       default: 60
       selector:
         number:
-          min: 10
-          max: 300
+          min: 15
+          max: 120
+          step: 5
           unit_of_measurement: s
 
 mode: queued
@@ -134,10 +151,10 @@ triggers:
     to: [opening, closing]
     for:
       seconds: !input max_travel_time
-    id: idle
+    id: timeout
   - trigger: homeassistant
     event: start
-    id: idle
+    id: startup
 
 variables:
   helper: !input state_helper
@@ -145,6 +162,22 @@ variables:
   closed_value: !input value_closed
   open_value: !input value_open
   min_delta: !input min_change
+  vibration_entity: !input vibration_sensor
+  tilt_entity: !input tilt_sensor
+  confirm_axis: !input confirm_with_axis
+  idle_seconds: !input idle_time
+  quiet_entities: >-
+    {{ [vibration_entity, axis_entity]
+       + ([tilt_entity] if tilt_entity is string and tilt_entity | length > 0 else []) }}
+  quiet: >-
+    {%- set ns = namespace(ok=true) -%}
+    {%- for e in quiet_entities -%}
+      {%- set s = states[e] -%}
+      {%- if s is not none and (now() - s.last_changed).total_seconds() < idle_seconds - 1 -%}
+        {%- set ns.ok = false -%}
+      {%- endif -%}
+    {%- endfor -%}
+    {{ ns.ok }}
   value: "{{ states(axis_entity) | float(none) }}"
   current: "{{ states(helper) }}"
   final_state: >-
@@ -153,8 +186,10 @@ variables:
     {%- else -%}closed
     {%- endif -%}
   new_state: >-
-    {%- if trigger.id == 'idle' -%}
+    {%- if trigger.id in ['timeout', 'startup'] -%}
       {{ final_state }}
+    {%- elif trigger.id == 'idle' -%}
+      {{ final_state if quiet else current }}
     {%- elif trigger.id == 'axis' -%}
       {%- if value is not none and trigger.from_state is not none and trigger.from_state.state | is_number -%}
         {%- set previous = trigger.from_state.state | float -%}
@@ -165,6 +200,8 @@ variables:
       {%- else -%}{{ current }}
       {%- endif -%}
     {%- elif trigger.id == 'opener' and trigger.entity_id.startswith('switch.') and trigger.to_state.state != 'on' -%}
+      {{ current }}
+    {%- elif trigger.id == 'movement' and confirm_axis -%}
       {{ current }}
     {%- elif current == 'closed' -%}opening
     {%- elif current == 'open' -%}closing

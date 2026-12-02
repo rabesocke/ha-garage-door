@@ -23,8 +23,8 @@ numeric axis entity and a vibration binary sensor.
 
 ```mermaid
 stateDiagram-v2
-    closed --> opening: vibration / tilt / opener pulse
-    open --> closing: vibration / tilt / opener pulse
+    closed --> opening: opener pulse / axis change
+    open --> closing: opener pulse / axis change
     opening --> closing: axis value moves towards "closed"
     closing --> opening: axis value moves towards "open"
     opening --> open: idle + axis value near "open"
@@ -33,12 +33,17 @@ stateDiagram-v2
     closing --> open: idle + axis value near "open"
 ```
 
-- **Movement start** (vibration, tilt or opener pulse): direction from the last state – if the
-  door was closed it is opening now, and vice versa.
-- **Axis value change**: direction from the change (moving towards "open" or "closed").
-- **Idle** (axis value stable or vibration off for the *idle time*, at the latest after the
-  *maximum travel time*, and on Home Assistant start): final state `open`/`closed` from the
-  axis value.
+- **Opener pulse**: direction from the last state – if the door was closed it is opening now,
+  and vice versa.
+- **Axis value change** (larger than the *minimum change*): direction from the change (moving
+  towards "open" or "closed").
+- **Vibration / tilt**: with *Confirm movement with axis change* enabled (default), these alone
+  do not start a movement from rest – this prevents false `opening`/`closing` caused by wind
+  or the door settling. Disable it to react to vibration/tilt immediately.
+- **Idle**: once the axis value, vibration and tilt have all been unchanged for the *idle
+  time*, the final state `open`/`closed` is taken from the axis value. A short reporting gap
+  during travel therefore no longer ends the movement early. The final state is also set after
+  the *maximum travel time* and on Home Assistant start.
 
 The state is stored in `input_select.garage_door_state`; the template cover just reads it.
 Use the cover in dashboards – the input_select shows the raw, untranslated values.
@@ -76,10 +81,11 @@ packages/garage_door.yaml                                 # helper, pulse script
    | Vibration sensor | `binary_sensor.garage_door_vibration` |
    | Tilt sensor (optional) | `binary_sensor.garage_door_tilt` |
    | Opener switch (optional) | `switch.garage_door_opener` |
+   | Confirm movement with axis change | on |
    | Axis value when closed / open | measured values (see calibration) |
-   | Minimum change | `5` |
-   | Idle time | `15` s |
-   | Maximum travel time | `60` s (a bit longer than a real run) |
+   | Minimum change | `10` (2–3× the noise at rest, ≤ ¼ of the range) |
+   | Idle time | `10`–`20` s (longer than the sensor's reporting gaps) |
+   | Maximum travel time | `60` s (travel time + idle time + buffer) |
 
 ## Device configuration
 
@@ -90,7 +96,8 @@ packages/garage_door.yaml                                 # helper, pulse script
 - Set sensitivity to `high`. Then press the reset button about once per second until
   Zigbee2MQTT reports the new value (battery device, otherwise asleep).
 - Axis values are reported a few seconds after a change in orientation, vibration at most
-  every 5 seconds.
+  every 5 seconds. Keep the *idle time* well above that (10 s or more); with shorter values
+  the state flips back and forth during travel.
 
 ### SONOFF MINI-ZBD (opener)
 
@@ -106,7 +113,9 @@ packages/garage_door.yaml                                 # helper, pulse script
 
 ## Calibration
 
-1. Close the door, wait a few seconds, read x/y/z in Zigbee2MQTT.
+1. Close the door, wait a few seconds, read the x/y/z sensors in **Home Assistant** (history of
+   the entities). Zigbee2MQTT may show the values with a different sign – the blueprint uses
+   the Home Assistant values.
 2. Open the door, wait, read again.
 3. The axis with the largest difference is the **axis sensor**; the two values go into
    *Axis value when closed* and *Axis value when open*.
@@ -114,8 +123,9 @@ packages/garage_door.yaml                                 # helper, pulse script
 
 ## Limitations
 
-- Without an opener pulse (e.g. handheld remote) movement start is only detected via
-  vibration/tilt – `opening`/`closing` may appear a few seconds late.
+- Without an opener pulse (e.g. handheld remote) movement start is detected via the axis value
+  (or vibration/tilt if confirmation is disabled) – `opening`/`closing` may appear a few
+  seconds late.
 - With single-button openers (open → stop → close) a stop mid-travel is only corrected via the
   axis value after the idle time.
 - If no new axis value arrives after a movement, the state stays at / falls back to the last
